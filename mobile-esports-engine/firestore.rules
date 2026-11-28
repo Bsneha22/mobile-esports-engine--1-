@@ -1,0 +1,77 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isOrganizer() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'organizer';
+    }
+
+    function isCaptain() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'captain';
+    }
+
+    function ownsTournament(tournamentId) {
+      return exists(/databases/$(database)/documents/tournaments/$(tournamentId))
+        && get(/databases/$(database)/documents/tournaments/$(tournamentId)).data.organizerUid == request.auth.uid;
+    }
+
+    match /users/{userId} {
+      allow read: if signedIn() && request.auth.uid == userId;
+      allow create: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.role in ['captain', 'spectator'];
+      allow update: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.role == resource.data.role;
+      allow delete: if false;
+    }
+
+    match /tournaments/{tournamentId} {
+      allow read: if signedIn();
+      allow create: if isOrganizer()
+        && request.resource.data.organizerUid == request.auth.uid;
+      allow update: if isOrganizer()
+        && resource.data.organizerUid == request.auth.uid
+        && request.resource.data.organizerUid == resource.data.organizerUid;
+      allow delete: if false;
+    }
+
+    match /teams/{teamId} {
+      allow read: if signedIn();
+      allow create: if isCaptain()
+        && request.resource.data.captainUid == request.auth.uid
+        && exists(/databases/$(database)/documents/tournaments/$(request.resource.data.tournamentId))
+        && get(/databases/$(database)/documents/tournaments/$(request.resource.data.tournamentId)).data.status == 'registration_open';
+      allow update: if signedIn()
+        && request.resource.data.captainUid == resource.data.captainUid
+        && request.resource.data.tournamentId == resource.data.tournamentId
+        && (
+          resource.data.captainUid == request.auth.uid
+          || (isOrganizer() && ownsTournament(resource.data.tournamentId))
+        );
+      allow delete: if false;
+    }
+
+    match /matches/{matchId} {
+      allow read: if signedIn();
+      allow create: if isOrganizer() && ownsTournament(request.resource.data.tournamentId);
+      allow update: if isOrganizer()
+        && ownsTournament(resource.data.tournamentId)
+        && request.resource.data.tournamentId == resource.data.tournamentId;
+      allow delete: if false;
+    }
+
+    match /leaderboards/{tournamentId} {
+      allow read: if signedIn();
+      allow create, update: if isOrganizer() && ownsTournament(tournamentId);
+      allow delete: if false;
+    }
+  }
+}
